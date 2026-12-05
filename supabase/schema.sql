@@ -88,6 +88,22 @@ create table if not exists public.advances (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.project_showcases (
+  id uuid primary key default gen_random_uuid(),
+  site_id uuid references public.sites(id) on delete set null,
+  title text not null,
+  summary text not null default '',
+  details text not null default '',
+  media_type text not null check (media_type in ('image', 'video')),
+  media_url text not null,
+  is_published boolean not null default false,
+  display_order integer not null default 0,
+  completed_on date,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 alter table public.expenses
   add column if not exists worker_id uuid references public.workers(id) on delete restrict;
 
@@ -112,6 +128,8 @@ create index if not exists expenses_site_date_idx on public.expenses(site_id, ex
 create index if not exists payments_site_date_idx on public.payments(site_id, payment_date desc);
 create index if not exists attendance_worker_date_idx on public.attendance(worker_id, work_date desc);
 create index if not exists advances_worker_date_idx on public.advances(worker_id, advance_date desc);
+create index if not exists project_showcases_published_idx on public.project_showcases(is_published, display_order, created_at desc);
+create index if not exists project_showcases_site_idx on public.project_showcases(site_id);
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -247,7 +265,7 @@ do $$
 declare
   table_name text;
 begin
-  foreach table_name in array array['profiles', 'sites', 'workers', 'expenses', 'payments', 'attendance', 'advances']
+  foreach table_name in array array['profiles', 'sites', 'workers', 'expenses', 'payments', 'attendance', 'advances', 'project_showcases']
   loop
     execute format('drop trigger if exists set_updated_at on public.%I', table_name);
     execute format(
@@ -265,6 +283,7 @@ alter table public.expenses enable row level security;
 alter table public.payments enable row level security;
 alter table public.attendance enable row level security;
 alter table public.advances enable row level security;
+alter table public.project_showcases enable row level security;
 
 drop policy if exists profiles_read on public.profiles;
 create policy profiles_read on public.profiles
@@ -346,6 +365,32 @@ create policy advances_worker_read on public.advances
 for select to authenticated
 using ((select public.is_linked_worker(worker_id)));
 
+drop policy if exists project_showcases_public_read on public.project_showcases;
+create policy project_showcases_public_read on public.project_showcases
+for select to anon, authenticated
+using (is_published = true or (select public.is_admin()));
+
+drop policy if exists project_showcases_admin_write on public.project_showcases;
+create policy project_showcases_admin_write on public.project_showcases
+for all to authenticated
+using ((select public.is_admin()))
+with check ((select public.is_admin()));
+
+insert into storage.buckets (id, name, public)
+values ('project-media', 'project-media', true)
+on conflict (id) do nothing;
+
+drop policy if exists project_media_public_read on storage.objects;
+create policy project_media_public_read on storage.objects
+for select to anon, authenticated
+using (bucket_id = 'project-media');
+
+drop policy if exists project_media_admin_write on storage.objects;
+create policy project_media_admin_write on storage.objects
+for all to authenticated
+using (bucket_id = 'project-media' and (select public.is_admin()))
+with check (bucket_id = 'project-media' and (select public.is_admin()));
+
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
   public.profiles,
@@ -354,7 +399,9 @@ grant select, insert, update, delete on
   public.expenses,
   public.payments,
   public.attendance,
-  public.advances
+  public.advances,
+  public.project_showcases
 to authenticated;
+grant select on public.project_showcases to anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.is_linked_worker(uuid) to authenticated;

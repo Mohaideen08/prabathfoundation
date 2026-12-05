@@ -1,14 +1,16 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { BriefcaseBusiness, ClipboardCheck, Coins, CreditCard, FileText, HardHat, LayoutDashboard, LogOut, Menu, ReceiptText, Users } from 'lucide-react'
+import { BriefcaseBusiness, ClipboardCheck, Clapperboard, Coins, CreditCard, FileText, HardHat, LayoutDashboard, LogOut, Menu, ReceiptText, Users } from 'lucide-react'
 import { getSession, onAuthStateChange, signOut } from './data/auth.js'
 import { getProfile } from './data/profiles.js'
 import { supabase } from './data/supabase.js'
+import ClientWebsite from './pages/ClientWebsite.jsx'
 import Accounts from './pages/Accounts.jsx'
 import Advances from './pages/Advances.jsx'
 import Attendance from './pages/Attendance.jsx'
 import Expenses from './pages/Expenses.jsx'
 import Login from './pages/Login.jsx'
 import Payments from './pages/Payments.jsx'
+import Projects from './pages/Projects.jsx'
 import Salary from './pages/Salary.jsx'
 import Reports from './pages/Reports.jsx'
 import Sites from './pages/Sites.jsx'
@@ -20,6 +22,19 @@ import './theme.css'
 
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
 
+function getPageIdFromHash(fallbackPage) {
+  const hash = window.location.hash.slice(1)
+  const [pageId] = hash.split('?')
+  return pageId || fallbackPage
+}
+
+function getPortalPath() {
+  const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/'
+  if (normalizedPath === '/admin') return 'admin'
+  if (normalizedPath === '/worker') return 'worker'
+  return 'client'
+}
+
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, component: Dashboard },
   { id: 'sites', label: 'Sites', icon: BriefcaseBusiness, component: Sites },
@@ -27,6 +42,7 @@ const navigation = [
   { id: 'expenses', label: 'Expenses', icon: ReceiptText, component: Expenses },
   { id: 'payments', label: 'Payments', icon: CreditCard, component: Payments },
   { id: 'attendance', label: 'Attendance', icon: ClipboardCheck, component: Attendance },
+  { id: 'projects', label: 'Projects', icon: Clapperboard, component: Projects },
   { id: 'salary', label: 'Salary', icon: Coins, component: Salary },
   { id: 'reports', label: 'Reports', icon: FileText, component: Reports },
   { id: 'advances', label: 'Advances', icon: Coins, component: Advances },
@@ -34,19 +50,26 @@ const navigation = [
 ]
 
 export default function App() {
+  const portalPath = getPortalPath()
+  if (portalPath === 'client') return <ClientWebsite />
+  return <PortalApp portalPath={portalPath} />
+}
+
+function PortalApp({ portalPath }) {
+  const defaultPage = portalPath === 'worker' ? 'attendance' : 'dashboard'
   const [session, setSession] = useState(undefined)
   const [profileState, setProfileState] = useState({ userId: null, profile: null, error: '' })
-  const [activePage, setActivePage] = useState(() => window.location.hash.slice(1) || 'dashboard')
+  const [activePage, setActivePage] = useState(() => getPageIdFromHash(defaultPage))
   const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
     const handlePageChange = () => {
-      setActivePage(window.location.hash.slice(1) || 'dashboard')
+      setActivePage(getPageIdFromHash(defaultPage))
       setMenuOpen(false)
     }
     window.addEventListener('hashchange', handlePageChange)
     return () => window.removeEventListener('hashchange', handlePageChange)
-  }, [])
+  }, [defaultPage])
 
   useEffect(() => {
     let active = true
@@ -79,13 +102,27 @@ export default function App() {
     return () => { active = false }
   }, [session])
 
-  if (session === undefined) return <LoadingOverlay label="Opening your workspace..." initial />
+  if (session === undefined) return <LoadingOverlay label={portalPath === 'admin' ? 'Opening admin portal...' : 'Opening worker portal...'} initial />
   if (!session) return <Login setupError={profileState.error} />
   if (profileState.userId !== session.user.id) return <LoadingOverlay label="Loading your account..." initial />
   const { profile } = profileState
   if (!profile) return profileState.error
     ? <main className="app-message">{profileState.error}</main>
     : <LoadingOverlay label="Loading your account..." initial />
+
+  if (portalPath === 'admin' && profile.role !== 'admin') {
+    return <main className="app-message">
+      This account is not an admin account. Please sign in with an admin profile.
+      <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => signOut()}>Sign out</button></div>
+    </main>
+  }
+
+  if (portalPath === 'worker' && profile.role !== 'worker') {
+    return <main className="app-message">
+      This account is not a worker account. Please sign in with a worker profile.
+      <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => signOut()}>Sign out</button></div>
+    </main>
+  }
 
   const availableNavigation = profile.role === 'admin'
     ? navigation.filter(item => item.id !== 'advances')
